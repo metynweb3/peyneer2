@@ -823,6 +823,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // ===== AUTH SYSTEM =====
     let currentUser = null;
+    let backendAvailable = false;
 
     // Auth DOM elements
     const authNavButtons = document.getElementById('auth-nav-buttons');
@@ -863,6 +864,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // ===== AUTH API HELPERS =====
     async function apiCall(url, method = 'GET', data = null) {
+        if (!backendAvailable && url !== '/api/user') {
+            return { success: false, message: 'Sunucu mevcut değil (statik mod)' };
+        }
         const options = {
             method,
             headers: { 'Content-Type': 'application/json' },
@@ -876,12 +880,18 @@ document.addEventListener('DOMContentLoaded', () => {
             return result;
         } catch (error) {
             console.error('API Error:', error);
-            return { success: false, message: 'Sunucuya bağlanılamadı. Sunucunun çalıştığından emin olun.' };
+            return { success: false, message: 'Sunucuya bağlanılamadı.', _networkError: true };
         }
     }
 
     // ===== AUTH STATE =====
     function updateAuthUI() {
+        if (!backendAvailable) {
+            // Static mode (GitHub Pages) — hide auth completely
+            authNavButtons.style.display = 'none';
+            userMenuWrapper.style.display = 'none';
+            return;
+        }
         if (currentUser) {
             authNavButtons.style.display = 'none';
             userMenuWrapper.style.display = 'block';
@@ -895,10 +905,18 @@ document.addEventListener('DOMContentLoaded', () => {
 
     async function checkAuthState() {
         const result = await apiCall('/api/user');
-        if (result.success && result.user) {
-            currentUser = result.user;
-        } else {
+        if (result._networkError) {
+            // Backend is not reachable (GitHub Pages, file://, etc.)
+            backendAvailable = false;
             currentUser = null;
+            console.log('[Peynir Atölyesi] Statik mod — sunucu bulunamadı, auth devre dışı.');
+        } else {
+            backendAvailable = true;
+            if (result.success && result.user) {
+                currentUser = result.user;
+            } else {
+                currentUser = null;
+            }
         }
         updateAuthUI();
     }
@@ -908,6 +926,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // ===== AUTH MODAL =====
     function openAuthModal(tab = 'login') {
+        if (!backendAvailable) {
+            toast.show('Kullanıcı sistemi yalnızca yerel sunucuda çalışır', 'info');
+            return;
+        }
         authModalOverlay.classList.add('active');
         authModal.classList.add('active');
 
@@ -1325,10 +1347,21 @@ document.addEventListener('DOMContentLoaded', () => {
     ordersModalClose.addEventListener('click', closeOrdersModal);
     ordersModalOverlay.addEventListener('click', closeOrdersModal);
 
-    // ===== CHECKOUT (AUTH-AWARE) =====
+    // ===== CHECKOUT (AUTH-AWARE with static fallback) =====
     checkoutBtn.addEventListener('click', async () => {
         if (cart.isEmpty()) return;
 
+        // Static mode — no backend, just simulate checkout
+        if (!backendAvailable) {
+            const total = cart.getTotal();
+            const itemCount = cart.getTotalItems();
+            toast.show(`🎉 Siparişiniz alındı! ${itemCount} ürün, toplam ${formatPrice(total)}`, 'success', 5000);
+            cart.clear();
+            closeCart();
+            return;
+        }
+
+        // Backend mode — require login
         if (!currentUser) {
             closeCart();
             openAuthModal('login');
